@@ -31,7 +31,7 @@ if ($Setup) {
         uv venv .video-venv --python 3.12 --no-python-downloads
         if ($LASTEXITCODE) { throw '无法创建 Python 环境。' }
     }
-    uv pip install --python $python 'faster-whisper==1.2.1'
+    uv pip install --link-mode copy --python $python 'faster-whisper==1.2.1'
     if ($LASTEXITCODE) { throw '无法安装 faster-whisper。' }
     & $python -c "from faster_whisper.utils import download_model; download_model('base', cache_dir='.video-models')"
     if ($LASTEXITCODE) { throw '无法下载 base 转写模型。' }
