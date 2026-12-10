@@ -34,8 +34,12 @@
     <p id="status" role="status" aria-live="polite"></p>
     <section id="review" hidden>
       <h2>确认剪辑建议</h2>
-      <p>勾选要移除的低音量片段。未勾选的片段会保留。</p>
+      <p>试听原声，勾选要移除的停顿或疑似重复片段。时间码对应原始视频。</p>
+      <audio id="audition" controls crossorigin="anonymous" preload="metadata" hidden></audio>
       <div id="cuts"></div>
+      <h3>措辞与补录建议</h3>
+      <p>这部分只供参考，不会改动原声。</p>
+      <div id="advice"></div>
       <details><summary>查看时间码转写</summary><ol id="transcript"></ol></details>
       <button id="preview">产生原速、无字幕预览</button>
     </section>

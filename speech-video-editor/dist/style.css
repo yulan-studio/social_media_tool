@@ -24,4 +24,7 @@ button:disabled { opacity: .5; cursor: default; }
 #drop.active { border-color: #09614f; background: #d8f6ef; }
 video { display: block; width: min(100%, 24rem); max-height: 65vh; background: #102b38; border-radius: .6rem; }
 input[type=checkbox] { margin-right: .6rem; }
+audio { display: block; width: 100%; margin-bottom: 1rem; }
+.review-item { border: 1px solid #d3e0e5; border-radius: .7rem; margin-bottom: .65rem; padding: .8rem; }
+.review-item p { margin: .35rem 0 .6rem; }
 :focus-visible { outline: 3px solid #2a79ab; outline-offset: 3px; }

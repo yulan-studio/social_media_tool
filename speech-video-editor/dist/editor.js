@@ -50,16 +50,71 @@ el("drop").ondrop = event => {
   select(event.dataTransfer.files[0]);
 };
 
+const audition = el("audition");
+let stopAt = Infinity;
+audition.addEventListener("timeupdate", () => {
+  if (audition.currentTime >= stopAt) {
+    audition.pause();
+    stopAt = Infinity;
+  }
+});
+
+function listenButton(start, end) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "secondary";
+  button.textContent = "试听";
+  button.onclick = async () => {
+    try {
+      stopAt = end + 0.25;
+      audition.currentTime = Math.max(0, start - 0.25);
+      await audition.play();
+    } catch {
+      say("无法播放试听音频，请确认本机服务仍在运行。");
+    }
+  };
+  return button;
+}
+
 function showReview(job) {
-  el("cuts").replaceChildren(...job.cuts.map(([start, end], index) => {
+  const supportsReview = Array.isArray(job.advice);
+  audition.hidden = !supportsReview;
+  if (supportsReview) {
+    audition.src = `${base}/jobs/${jobId}/review.m4a?key=${encodeURIComponent(job.key)}`;
+  }
+  el("cuts").replaceChildren(...job.cuts.map((entry, index) => {
+    const cut = Array.isArray(entry) ? { start: entry[0], end: entry[1], kind: "低音量停顿" } : entry;
+    const { start, end, kind, text, context, listen_end } = cut;
+    const row = document.createElement("div");
+    row.className = "review-item";
     const label = document.createElement("label");
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.value = index;
-    label.append(checkbox, `${stamp(start)}–${stamp(end)}`);
-    return label;
+    label.append(checkbox, `${stamp(start)}–${stamp(end)} · ${kind}`);
+    row.append(label);
+    if (text) {
+      const quote = document.createElement("p");
+      quote.textContent = `建议移除：「${text}」；随后说的是：「${context}」`;
+      row.append(quote);
+    }
+    if (supportsReview) row.append(listenButton(start, listen_end ?? end));
+    return row;
   }));
-  if (!job.cuts.length) el("cuts").textContent = "未侦测到长停顿，可直接产生预览。";
+  if (!job.cuts.length) el("cuts").textContent = "未发现可供确认的剪辑建议，可直接生成预览。";
+  el("advice").replaceChildren(...(job.advice ?? []).map(item => {
+    const row = document.createElement("div");
+    row.className = "review-item";
+    const quote = document.createElement("p");
+    quote.textContent = `${stamp(item.start)}–${stamp(item.end)} · 「${item.text}」`;
+    const suggestion = document.createElement("p");
+    suggestion.textContent = item.suggestion;
+    row.append(quote, suggestion, listenButton(item.start, item.end));
+    return row;
+  }));
+  if (!job.advice?.length) el("advice").textContent = supportsReview
+    ? "未发现符合当前规则的措辞问题。"
+    : "当前连接的是旧版 Windows 服务。请安装新版以启用重复检测、试听和措辞建议。";
   el("transcript").replaceChildren(...job.transcript.map(segment => {
     const item = document.createElement("li");
     item.textContent = `${stamp(segment.start)} ${segment.text}`;
@@ -97,6 +152,10 @@ el("analyze").onclick = () => task(el("analyze"), async () => {
   if (selected.size > 4 * 1024 ** 3) throw new Error("视频大小上限为 4 GiB。");
   busy = true;
   el("review").hidden = true;
+  audition.pause();
+  audition.removeAttribute("src");
+  audition.load();
+  stopAt = Infinity;
   el("watch").hidden = true;
   el("player").removeAttribute("src");
   el("player").load();
@@ -119,7 +178,10 @@ async function render(action, body, message) {
   el("analyze").disabled = true;
   try {
     await post(action, body);
-    if (action === "preview") el("review").hidden = true;
+    if (action === "preview") {
+      audition.pause();
+      el("review").hidden = true;
+    }
     say(message);
     await poll();
   } finally {
