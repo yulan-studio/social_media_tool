@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src http://127.0.0.1:8765; media-src http://127.0.0.1:8765; base-uri 'none'; form-action 'none'">
+  <title>ClassLift 视频剪辑</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="editor.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><span>ClassLift</span><h1>视频剪辑</h1>
+    <p>在 Windows 本机转写、确认剪辑点，再输出直式视频。</p></header>
+    <section>
+      <h2>连线至本机服务</h2>
+      <details>
+        <summary>第一次使用</summary>
+        <p>在 Windows 解压<a href="ClassLift-Windows.zip">本机服务安装包</a>。依套件内的说明运行 <code>setup-video-web.cmd</code>，设置本站来源和本机输出文件夹，再运行 <code>start-video-web.cmd</code>。</p>
+        <p>将服务窗口显示的配对码输入下方，按「连线」。若 Chrome 询问本机存取权限，请允许此网站连接本机服务。</p>
+      </details>
+      <label for="token">本机服务配对码</label>
+      <div class="row"><input id="token" type="password" autocomplete="off" spellcheck="false"><button id="connect">连线</button></div>
+      <p id="output" class="quiet"></p>
+    </section>
+    <section id="workspace" hidden>
+      <h2>选择原始视频</h2>
+      <div id="drop"><label for="file">拖入视频，或选择文件</label>
+      <input id="file" type="file" accept="video/*,.mov,.mkv,.mp4"></div>
+      <p id="selection" class="quiet"></p>
+      <button id="analyze" disabled>开始分析</button>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+    <section id="review" hidden>
+      <h2>确认剪辑建议</h2>
+      <p>勾选要移除的低音量片段。未勾选的片段会保留。</p>
+      <div id="cuts"></div>
+      <details><summary>查看时间码转写</summary><ol id="transcript"></ol></details>
+      <button id="preview">产生原速、无字幕预览</button>
+    </section>
+    <section id="watch" hidden>
+      <h2>确认预览</h2>
+      <video id="player" controls playsinline crossorigin="anonymous" preload="metadata"></video>
+      <div class="row"><button id="final">确认并输出 1080×1920</button>
+      <button id="folder" class="secondary">开启本机输出文件夹</button></div>
+      <p id="saved" class="quiet"></p>
+    </section>
+  </main>
+</body>
+</html>

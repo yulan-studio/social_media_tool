@@ -1,0 +1,137 @@
+"use strict";
+const base = "http://127.0.0.1:8765";
+const el = id => document.getElementById(id);
+let token, selected, jobId, displayedState, busy = false;
+const say = message => { el("status").textContent = message; };
+const stamp = seconds => `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, "0")}`;
+
+async function api(path, options = {}) {
+  let response;
+  try {
+    response = await fetch(base + path, {
+      ...options, targetAddressSpace: "loopback", cache: "no-store",
+      headers: { Authorization: "Bearer " + token, ...options.headers }
+    });
+  } catch {
+    throw new Error("无法连线。请确认 Windows 服务正在运行，并允许网站的本机存取权限。");
+  }
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+async function task(button, action) {
+  button.disabled = true;
+  try { await action(); }
+  catch (error) { say(error.message); }
+  finally { button.disabled = false; }
+}
+
+el("connect").onclick = () => task(el("connect"), async () => {
+  token = el("token").value.trim();
+  const connection = await api("/status");
+  el("output").textContent = "本机输出文件夹：" + connection.output;
+  el("workspace").hidden = false;
+  say("已连线。视频会在这台电脑处理。");
+});
+
+function select(file) {
+  if (busy || !file) return;
+  selected = file;
+  el("selection").textContent = file.name;
+  el("analyze").disabled = false;
+}
+el("file").onchange = event => select(event.target.files[0]);
+el("drop").ondragover = event => { event.preventDefault(); el("drop").classList.add("active"); };
+el("drop").ondragleave = () => el("drop").classList.remove("active");
+el("drop").ondrop = event => {
+  event.preventDefault();
+  el("drop").classList.remove("active");
+  select(event.dataTransfer.files[0]);
+};
+
+function showReview(job) {
+  el("cuts").replaceChildren(...job.cuts.map(([start, end], index) => {
+    const label = document.createElement("label");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = index;
+    label.append(checkbox, `${stamp(start)}–${stamp(end)}`);
+    return label;
+  }));
+  if (!job.cuts.length) el("cuts").textContent = "未侦测到长停顿，可直接产生预览。";
+  el("transcript").replaceChildren(...job.transcript.map(segment => {
+    const item = document.createElement("li");
+    item.textContent = `${stamp(segment.start)} ${segment.text}`;
+    return item;
+  }));
+  el("review").hidden = false;
+}
+
+async function poll() {
+  for (;;) {
+    const job = await api("/jobs/" + jobId);
+    if (job.state === "error") throw new Error(job.error);
+    if (job.state === "review") {
+      showReview(job);
+      say("分析完成，请选择要移除的片段。");
+      return;
+    }
+    if (job.state === "preview_ready" || job.state === "complete") {
+      if (el("watch").hidden) {
+        el("player").src = `${base}/jobs/${jobId}/preview.mp4?key=${encodeURIComponent(job.key)}`;
+        el("watch").hidden = false;
+      }
+      displayedState = job.state;
+      el("final").hidden = job.state === "complete";
+      el("saved").textContent = job.state === "complete" ? job.folder + "\\final.mp4" : "";
+      say(job.state === "complete" ? "正式版已存到本机。" : "预览已完成。请播放确认。");
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 1200));
+  }
+}
+
+el("analyze").onclick = () => task(el("analyze"), async () => {
+  if (!selected || busy) return;
+  if (selected.size > 4 * 1024 ** 3) throw new Error("视频大小上限为 4 GiB。");
+  busy = true;
+  el("review").hidden = true;
+  el("watch").hidden = true;
+  el("player").removeAttribute("src");
+  el("player").load();
+  displayedState = "";
+  try {
+    say("正在传送至本机服务并转写…");
+    jobId = (await api("/jobs", {
+      method: "POST", body: selected, headers: { "Content-Type": "application/octet-stream" }
+    })).id;
+    await poll();
+  } finally { busy = false; }
+});
+
+const post = (action, body) => api(`/jobs/${jobId}/${action}`, {
+  method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" }
+});
+async function render(action, body, message) {
+  if (busy) return;
+  busy = true;
+  el("analyze").disabled = true;
+  try {
+    await post(action, body);
+    if (action === "preview") el("review").hidden = true;
+    say(message);
+    await poll();
+  } finally {
+    busy = false;
+    el("analyze").disabled = false;
+  }
+}
+el("preview").onclick = () => task(el("preview"), async () => {
+  const cuts = [...el("cuts").querySelectorAll("input:checked")].map(input => Number(input.value));
+  await render("preview", { cuts }, "正在产生预览…");
+});
+el("final").onclick = () => task(el("final"), async () => {
+  if (displayedState === "preview_ready") await render("final", { approved: true }, "正在输出正式版…");
+});
+el("folder").onclick = () => task(el("folder"), () => post("folder", {}));
