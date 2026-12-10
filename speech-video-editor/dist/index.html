@@ -37,6 +37,23 @@
       <p>试听原声，勾选要移除的停顿或疑似重复片段。时间码对应原始视频。</p>
       <audio id="audition" controls crossorigin="anonymous" preload="metadata" hidden></audio>
       <div id="cuts"></div>
+      <details id="manual" hidden>
+        <summary>手动标记漏检的重复片段</summary>
+        <p>试听原声后，填写原视频的起止时间，单位为秒。</p>
+        <div class="row">
+          <label>起点 <input id="manual-start" type="number" min="0" step="0.01"></label>
+          <button id="take-start" class="secondary">取播放位置为起点</button>
+        </div>
+        <div class="row">
+          <label>终点 <input id="manual-end" type="number" min="0" step="0.01"></label>
+          <button id="take-end" class="secondary">取播放位置为终点</button>
+        </div>
+        <button id="add-manual" class="secondary">添加到待确认剪辑</button>
+        <div id="manual-list"></div>
+      </details>
+      <h3>疑似同义重述</h3>
+      <p>分别试听两段原声。选择保留其中一段时，另一段会在生成预览时移除。</p>
+      <div id="paraphrases"></div>
       <h3>措辞与补录建议</h3>
       <p>这部分只供参考，不会改动原声。</p>
       <div id="advice"></div>

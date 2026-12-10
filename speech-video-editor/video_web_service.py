@@ -3,6 +3,7 @@
 import argparse
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -15,7 +16,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from video_editor import ROOT, probe, render, run, suggest
-from video_language_review import merge_cuts, review_language
+from video_language_review import merge_cuts, paraphrase_review, review_language
 
 PORT = 8765
 MAX_VIDEO = 4 * 1024**3
@@ -36,9 +37,12 @@ def analyze(job):
     transcript = job["folder"] / "transcript.json"
     subprocess.run([sys.executable, str(ROOT / "transcribe_video.py"), str(source),
                     "--output", str(transcript), "--audio-track", str(track),
-                    "--model-cache", str(ROOT / ".video-models"), "--offline"], check=True)
-    segments = json.loads(transcript.read_text(encoding="utf-8"))["segments"]
-    repeats, advice = review_language(segments)
+                    "--model-cache", str(ROOT / ".video-models"), "--offline",
+                    "--recover-restarts"], check=True)
+    report = json.loads(transcript.read_text(encoding="utf-8"))
+    segments = report["segments"]
+    review_segments = sorted(segments + report["recovered_segments"], key=lambda item: item["start"])
+    repeats, advice = review_language(review_segments)
     pauses = [dict(start=start, end=end, kind="低音量停顿")
               for start, end in suggest(source, audio[track]["index"], duration)]
     run("ffmpeg", "-v", "error", "-nostdin", "-n", "-i", str(source),
@@ -46,7 +50,7 @@ def analyze(job):
         "-b:a", "96k", "-movflags", "+faststart", str(job["folder"] / "review.m4a"))
     job.update(video=videos[0]["index"], audio=audio[track]["index"], duration=duration,
                cuts=sorted(pauses + repeats, key=lambda item: item["start"]),
-               advice=advice, transcript=segments)
+               advice=advice, paraphrases=paraphrase_review(segments), transcript=segments)
 
 
 def work(job, action, next_state):
@@ -117,9 +121,11 @@ class Handler(BaseHTTPRequestHandler):
         if not job:
             return self.reply(404, {"error": "找不到工作。"})
         with self.server.lock:
-            fields = ("id", "state", "error", "cuts", "advice", "transcript", "duration", "key")
+            fields = ("id", "state", "error", "cuts", "advice", "paraphrases",
+                      "transcript", "duration", "key")
             body = {field: job[field] for field in fields if field in job}
             body["folder"] = str(job["folder"])
+            body["manualCuts"] = True
         self.reply(200, body)
 
     def preview(self, path, content_type):
@@ -214,9 +220,34 @@ class Handler(BaseHTTPRequestHandler):
                     type(i) is not int or not 0 <= i < len(job["cuts"]) for i in items
                 ):
                     raise ValueError("Invalid selection")
-                job["approved"] = merge_cuts(
-                    (job["cuts"][i]["start"], job["cuts"][i]["end"]) for i in set(items)
-                )
+                manual = body.get("manual", [])
+                if not isinstance(manual, list) or len(manual) > 100:
+                    raise ValueError("Invalid manual selections")
+                for span in manual:
+                    if (not isinstance(span, list) or len(span) != 2
+                            or any(type(t) not in (int, float) or not math.isfinite(t) for t in span)
+                            or not 0 <= span[0] < span[1] <= job["duration"]):
+                        raise ValueError("Invalid manual time range")
+                choices = body.get("paraphrases", {})
+                pairs = job.get("paraphrases", [])
+                if not isinstance(choices, dict) or len(choices) > len(pairs):
+                    raise ValueError("Invalid paraphrase choices")
+                drop = [[job["cuts"][i]["start"], job["cuts"][i]["end"]] for i in set(items)] + manual
+                keep = []
+                for key, choice in choices.items():
+                    if not re.fullmatch(r"[0-9]{1,8}", key) or int(key) >= len(pairs) or choice not in ("first", "second"):
+                        raise ValueError("Invalid paraphrase choice")
+                    pair = pairs[int(key)]
+                    kept, removed = pair[choice], pair["second" if choice == "first" else "first"]
+                    keep.append((kept["start"], kept["end"]))
+                    drop.append([removed["start"], removed["end"]])
+                approved = merge_cuts(drop)
+                if any(max(left, start) < min(right, end)
+                       for left, right in keep for start, end in approved):
+                    return self.reply(400, {"error": "有剪辑区间与选择保留的重述重叠。请取消重叠的剪辑，再生成预览。"})
+                if sum(end - start for start, end in approved) >= job["duration"] - 0.15:
+                    return self.reply(400, {"error": "请至少保留一小段视频，再生成预览。"})
+                job["approved"] = approved
                 width, height, next_state = 720, 1280, "preview_ready"
             elif action == "final" and job["state"] == "preview_ready" and body.get("approved") is True:
                 width, height, next_state = 1080, 1920, "complete"
