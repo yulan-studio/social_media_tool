@@ -14,7 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from video_editor import ROOT, probe, render, suggest
+from video_editor import ROOT, probe, render, run, suggest
+from video_language_review import merge_cuts, review_language
 
 PORT = 8765
 MAX_VIDEO = 4 * 1024**3
@@ -36,9 +37,16 @@ def analyze(job):
     subprocess.run([sys.executable, str(ROOT / "transcribe_video.py"), str(source),
                     "--output", str(transcript), "--audio-track", str(track),
                     "--model-cache", str(ROOT / ".video-models"), "--offline"], check=True)
+    segments = json.loads(transcript.read_text(encoding="utf-8"))["segments"]
+    repeats, advice = review_language(segments)
+    pauses = [dict(start=start, end=end, kind="低音量停顿")
+              for start, end in suggest(source, audio[track]["index"], duration)]
+    run("ffmpeg", "-v", "error", "-nostdin", "-n", "-i", str(source),
+        "-map", f"0:{audio[track]['index']}", "-vn", "-c:a", "aac",
+        "-b:a", "96k", "-movflags", "+faststart", str(job["folder"] / "review.m4a"))
     job.update(video=videos[0]["index"], audio=audio[track]["index"], duration=duration,
-               cuts=suggest(source, audio[track]["index"], duration),
-               transcript=json.loads(transcript.read_text(encoding="utf-8"))["segments"])
+               cuts=sorted(pauses + repeats, key=lambda item: item["start"]),
+               advice=advice, transcript=segments)
 
 
 def work(job, action, next_state):
@@ -92,12 +100,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
-        match = re.fullmatch(r"/jobs/([0-9a-f]{32})/preview.mp4", url.path)
+        match = re.fullmatch(r"/jobs/([0-9a-f]{32})/(preview\.mp4|review\.m4a)", url.path)
         if match and self.trusted_origin():
             job = self.server.jobs.get(match[1])
             token = parse_qs(url.query).get("key", [""])[0]
             if job and hmac.compare_digest(token.encode(), job["key"].encode()):
-                return self.preview(job["folder"] / "preview.mp4")
+                name = match[2]
+                return self.preview(job["folder"] / name,
+                                    "audio/mp4" if name.endswith(".m4a") else "video/mp4")
         if not self.authorized():
             return self.reply(403, {"error": "无法验证本机配对。"})
         if url.path == "/status":
@@ -107,12 +117,12 @@ class Handler(BaseHTTPRequestHandler):
         if not job:
             return self.reply(404, {"error": "找不到工作。"})
         with self.server.lock:
-            fields = ("id", "state", "error", "cuts", "transcript", "duration", "key")
+            fields = ("id", "state", "error", "cuts", "advice", "transcript", "duration", "key")
             body = {field: job[field] for field in fields if field in job}
             body["folder"] = str(job["folder"])
         self.reply(200, body)
 
-    def preview(self, path):
+    def preview(self, path, content_type):
         if not path.is_file():
             return self.reply(404, {"error": "预览尚未完成。"})
         size = path.stat().st_size
@@ -130,7 +140,7 @@ class Handler(BaseHTTPRequestHandler):
             last = min(last, int(match[2])) if match[2] else last
         self.send_response(206 if requested else 200)
         self.cors()
-        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Type", content_type)
         self.send_header("Accept-Ranges", "bytes")
         if requested:
             self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
@@ -204,7 +214,9 @@ class Handler(BaseHTTPRequestHandler):
                     type(i) is not int or not 0 <= i < len(job["cuts"]) for i in items
                 ):
                     raise ValueError("Invalid selection")
-                job["approved"] = [job["cuts"][i] for i in sorted(set(items))]
+                job["approved"] = merge_cuts(
+                    (job["cuts"][i]["start"], job["cuts"][i]["end"]) for i in set(items)
+                )
                 width, height, next_state = 720, 1280, "preview_ready"
             elif action == "final" and job["state"] == "preview_ready" and body.get("approved") is True:
                 width, height, next_state = 1080, 1920, "complete"
